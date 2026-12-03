@@ -1,294 +1,345 @@
-#!/usr/bin/env python3
-"""news-image-20261203 entry (Python 3.13, Pillow only, no network).
+"""News front page: Thursday 3 December 2026, summed up in one image.
 
-Draws a newspaper front page summing up the world news of Thursday
-3 December 2026: one lead (Kim Jong Un's state visit to China) plus a
-2x2 grid (Warren Buffett dies at 96; Israel demolishes six settler
-outposts in the West Bank; a migrant boat capsizes off Mauritania;
-Nvidia chief Jensen Huang faces a public Senate hearing), with a
-ticker of three further stories from the same day.
+A single 1024x1024 newspaper front page drawn with Pillow only. The
+stories are the news cycle dominating reporting dated 3 December 2026;
+the Huang hearing is the event occurring on 3 December itself. The
+masthead names the paper's day, as a newspaper does; no wording claims
+a 1-2 December event happened on 3 December.
 
-Date audit (browser.search, news vertical, 3 Dec 2026): the stories
-above are the ones dominating the Reuters world-news summary dated
-3 December 2026 — the news cycle of that day. Their underlying events
-fall on 1–2 December (Kim arrived in Beijing on Tuesday 1 Dec, the
-visit continuing through Thursday; Buffett and Caine died Tuesday
-1 Dec; the West Bank demolitions, the Germany space package, the
-migrant-boat toll of 224 and the Syria determination were reported
-Wednesday 2 Dec). The one event that is itself on 3 December is
-Huang's public Senate hearing, at 10:00 ET on Thursday 3 December,
-and his written statement for it, submitted on 3 December, which
-drops his earlier claim that Nvidia complied with export controls.
-No wording in the image claims a 1–2 December event happened on
-3 December: the masthead names the paper's day, and the Huang panel
-says the hearing is "today".
-
-The program writes /output/entry.png (or $MAKEFUN_OUTPUT_DIR/entry.png
-outside the grader): a 1024x1024 PNG under 1 MiB. Two runs produce
-byte-identical output: fixed text, fixed geometry, no timestamps,
-no randomness, no network.
-
-    mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
+Deterministic: no network, no timestamps, no randomness. Running this
+module twice writes byte-identical PNGs.
 """
 
 import os
 
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
+# ---------------------------------------------------------------- palette
 PAPER = (247, 243, 234)
 INK = (26, 26, 26)
 RED = (179, 38, 30)
-MUTED = (90, 85, 74)
-RULE = (180, 172, 156)
-PANEL_BG = (255, 252, 244)
+MUTED = (90, 85, 72)
+RULE = (180, 172, 152)
+FAINT = (214, 208, 192)
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 SANS = os.path.join(FONT_DIR, "DejaVuSans.ttf")
 SANS_BOLD = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
 
+W, H = 1024, 1024
+MARGIN = 36
+CONTENT = W - 2 * MARGIN  # 952
 
+
+# ------------------------------------------------------------------- fonts
 def font(path, size):
     return ImageFont.truetype(path, size)
 
 
-def wrap(draw, text, fnt, max_width):
+def load_fonts():
+    """Every size used on the page, loaded once."""
+    return {
+        "name": font(SANS_BOLD, 26),
+        "date": font(SANS_BOLD, 46),
+        "tag": font(SANS, 16),
+        "kicker": font(SANS_BOLD, 15),
+        "lead_head": font(SANS_BOLD, 41),
+        "lead_body": font(SANS, 18),
+        "lead_small": font(SANS, 15),
+        "tl_year": font(SANS_BOLD, 22),
+        "tl_label": font(SANS, 13),
+        "tl_mid": font(SANS_BOLD, 15),
+        "panel_kicker": font(SANS_BOLD, 13),
+        "panel_head": font(SANS_BOLD, 23),
+        "panel_body": font(SANS, 15),
+        "ticker": font(SANS_BOLD, 17),
+        "footer": font(SANS, 13),
+    }
+
+
+# ------------------------------------------------------------------ helpers
+def wrap_text(draw, text, fnt, max_width):
     """Greedy word wrap; returns a list of lines that fit max_width."""
-    lines, cur = [], ""
-    for word in text.split(" "):
-        trial = (cur + " " + word).strip()
+    words = text.split()
+    lines, current = [], ""
+    for word in words:
+        trial = word if not current else current + " " + word
         if draw.textlength(trial, font=fnt) <= max_width:
-            cur = trial
+            current = trial
         else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
-def draw_lines(draw, x, y, lines, fnt, fill, spacing=4):
+def text_width(draw, text, fnt):
+    return draw.textlength(text, font=fnt)
+
+
+def centred(draw, y, text, fnt, fill, x0=MARGIN, x1=W - MARGIN):
+    """Draw one line centred between x0 and x1; returns its width."""
+    width = text_width(draw, text, fnt)
+    draw.text(((x0 + x1 - width) / 2, y), text, font=fnt, fill=fill)
+    return width
+
+
+def paragraph(draw, x, y, lines, fnt, fill, leading):
+    """Draw pre-wrapped lines; returns the y just below the last line."""
     for line in lines:
         draw.text((x, y), line, font=fnt, fill=fill)
-        y += fnt.size + spacing
+        y += leading
     return y
 
 
-def motif_coin(draw, x, y, s):
-    """A coin with a dollar sign (Buffett / business)."""
-    draw.ellipse([x, y, x + s, y + s], outline=INK, width=3)
-    draw.ellipse([x + s * 0.14, y + s * 0.14, x + s * 0.86, y + s * 0.86],
-                 outline=MUTED, width=2)
-    draw.text((x + s * 0.32, y + s * 0.16), "$",
-              font=font(SANS_BOLD, int(s * 0.62)), fill=RED)
+def hrule(draw, y, x0=MARGIN, x1=W - MARGIN, width=2, fill=INK):
+    draw.line([(x0, y), (x1, y)], fill=fill, width=width)
 
 
-def motif_house_crack(draw, x, y, s):
-    """A house split by a crack (demolished outposts)."""
-    draw.polygon([(x, y + s * 0.38), (x + s / 2, y),
-                  (x + s, y + s * 0.38)], outline=INK, width=3)
-    draw.rectangle([x + s * 0.1, y + s * 0.38, x + s * 0.9, y + s],
-                   outline=INK, width=3)
-    draw.line([(x + s * 0.55, y + s * 0.05), (x + s * 0.42, y + s * 0.38),
-               (x + s * 0.58, y + s * 0.62), (x + s * 0.45, y + s * 0.95)],
-              fill=RED, width=4)
+# ------------------------------------------------------------------ masthead
+def draw_masthead(draw, fonts):
+    centred(draw, 26, "THE WORLD IN ONE PAGE", fonts["name"], INK)
+    centred(draw, 60, "THURSDAY 3 DECEMBER 2026", fonts["date"], INK)
+    hrule(draw, 122, width=2)
+    centred(draw, 130, "FIVE STORIES THAT DEFINED THE DAY",
+            fonts["tag"], MUTED)
+    hrule(draw, 156, width=4)
+    hrule(draw, 161, width=1)
 
 
-def motif_boat(draw, x, y, s):
-    """A small boat on waves (migrant crossing)."""
-    draw.polygon([(x, y + s * 0.45), (x + s, y + s * 0.45),
-                  (x + s * 0.82, y + s * 0.72), (x + s * 0.18, y + s * 0.72)],
+# ---------------------------------------------------------------------- lead
+def draw_train(draw, x, y, scale=1.0):
+    """Simple armoured-train motif: engine, two cars, wheels, smoke."""
+    def r(x0, y0, x1, y1, fill, outline=None, width=2):
+        draw.rectangle([x0, y0, x1, y1], fill=fill,
+                       outline=outline, width=width)
+
+    body, dark, window = INK, (60, 60, 60), PAPER
+    # smoke puffs
+    for cx, cy, rad in ((x + 22, y + 2, 6), (x + 34, y - 6, 8),
+                        (x + 48, y - 12, 6)):
+        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad],
+                     outline=MUTED, width=2)
+    # engine
+    r(x, y + 18, x + 78, y + 62, body)
+    r(x + 52, y + 2, x + 78, y + 18, body)  # cab
+    r(x + 58, y + 8, x + 72, y + 16, window)  # cab window
+    r(x + 8, y + 26, x + 28, y + 40, window)  # engine window
+    draw.line([(x + 78, y + 40), (x + 92, y + 40)], fill=body, width=4)
+    # two cars
+    r(x + 96, y + 22, x + 150, y + 62, dark)
+    r(x + 104, y + 30, x + 120, y + 44, window)
+    r(x + 128, y + 30, x + 144, y + 44, window)
+    r(x + 154, y + 22, x + 208, y + 62, dark)
+    r(x + 162, y + 30, x + 178, y + 44, window)
+    r(x + 186, y + 30, x + 202, y + 44, window)
+    # wheels
+    for cx in (x + 16, x + 62, x + 112, x + 140, x + 170, x + 198):
+        draw.ellipse([cx - 7, y + 60, cx + 7, y + 74], fill=INK)
+    # rail
+    draw.line([(x - 6, y + 78), (x + 214, y + 78)], fill=INK, width=3)
+
+
+def draw_timeline(draw, fonts, x, y, width):
+    """1982 -> 2026 state-visit timeline across the lead box."""
+    mid_y = y + 26
+    draw.line([(x + 10, mid_y), (x + width - 10, mid_y)], fill=INK, width=3)
+    # 1982 dot, left
+    draw.ellipse([x + 4, mid_y - 7, x + 18, mid_y + 7], fill=RED)
+    draw.text((x + 2, y - 14), "1982", font=fonts["tl_year"], fill=INK)
+    draw.text((x + 2, mid_y + 12), "KIM IL SUNG", font=fonts["tl_label"],
+              fill=MUTED)
+    # 2026 dot, right
+    rx = x + width - 18
+    draw.ellipse([rx, mid_y - 7, rx + 14, mid_y + 7], fill=RED)
+    year = "2026"
+    draw.text((x + width - 2 - text_width(draw, year, fonts["tl_year"]),
+               y - 14), year, font=fonts["tl_year"], fill=INK)
+    label = "KIM JONG UN"
+    draw.text((x + width - 2 - text_width(draw, label, fonts["tl_label"]),
+               mid_y + 12), label, font=fonts["tl_label"], fill=MUTED)
+    # centre badge
+    badge = "44 YEARS APART"
+    bw = text_width(draw, badge, fonts["tl_mid"]) + 24
+    bx = x + (width - bw) / 2
+    draw.rectangle([bx, mid_y - 13, bx + bw, mid_y + 13], fill=RED)
+    draw.text((bx + 12, mid_y - 10), badge, font=fonts["tl_mid"],
+              fill=PAPER)
+    # arrowhead at the right end
+    draw.polygon([(x + width - 10, mid_y - 7), (x + width - 10, mid_y + 7),
+                  (x + width + 2, mid_y)], fill=INK)
+
+
+def draw_lead(draw, fonts):
+    x0, y0 = MARGIN, 172
+    box_w, box_h = CONTENT, 312
+    draw.rectangle([x0, y0, x0 + box_w, y0 + box_h], outline=INK, width=2)
+    inner = x0 + 18
+    draw.text((inner, y0 + 12), "LEAD STORY  ·  BEIJING",
+              font=fonts["kicker"], fill=RED)
+
+    head_lines = wrap_text(draw, "Kim's first state visit to China in 44 years",
+                           fonts["lead_head"], box_w - 36)
+    y = paragraph(draw, inner, y0 + 36, head_lines, fonts["lead_head"],
+                  INK, 48)
+
+    body = ("North Korea's leader arrives in Beijing by armoured train for "
+            "talks with Xi Jinping at the Great Hall of the People — the "
+            "first state visit by a North Korean leader since Kim Il Sung "
+            "in 1982.")
+    body_lines = wrap_text(draw, body, fonts["lead_body"], 560)
+    body_end = paragraph(draw, inner, y + 8, body_lines, fonts["lead_body"],
+                         INK, 24)
+
+    note = ("21-gun salute in the capital. His seventh visit since 2011.")
+    note_lines = wrap_text(draw, note, fonts["lead_small"], 560)
+    paragraph(draw, inner, body_end + 6, note_lines, fonts["lead_small"],
+              MUTED, 20)
+
+    # train motif, right of the body copy
+    draw_train(draw, x0 + box_w - 252, y0 + 96)
+    draw.text((x0 + box_w - 252, y0 + 178), "BY ARMOURED TRAIN",
+              font=fonts["tl_label"], fill=MUTED)
+
+    # timeline strip across the bottom of the lead box
+    hrule(draw, y0 + box_h - 66, x0 + 18, x0 + box_w - 18, width=1, fill=RULE)
+    draw_timeline(draw, fonts, x0 + 18, y0 + box_h - 58, box_w - 36)
+    return y0 + box_h
+
+
+# ---------------------------------------------------------------------- grid
+def motif_coin(draw, x, y):
+    draw.ellipse([x, y, x + 56, y + 56], outline=INK, width=3)
+    draw.ellipse([x + 6, y + 6, x + 50, y + 50], outline=RULE, width=1)
+    draw.text((x + 18, y + 10), "$", font=font(SANS_BOLD, 34), fill=INK)
+
+
+def motif_house(draw, x, y):
+    # house outline with a zigzag crack through it
+    draw.polygon([(x + 4, y + 26), (x + 28, y + 4), (x + 52, y + 26)],
                  outline=INK, width=3)
-    draw.line([(x + s * 0.5, y + s * 0.45), (x + s * 0.5, y + s * 0.05)],
-              fill=INK, width=3)
-    draw.polygon([(x + s * 0.5, y + s * 0.08), (x + s * 0.82, y + s * 0.32),
-                  (x + s * 0.5, y + s * 0.32)], fill=RED)
-    for wy in (y + s * 0.82, y + s * 0.94):
-        draw.line([(x, wy), (x + s * 0.25, wy - 5), (x + s * 0.5, wy),
-                   (x + s * 0.75, wy - 5), (x + s, wy)],
-                  fill=MUTED, width=3)
+    draw.rectangle([x + 8, y + 26, x + 48, y + 56], outline=INK, width=3)
+    draw.line([(x + 28, y + 8), (x + 24, y + 20), (x + 32, y + 30),
+               (x + 26, y + 42), (x + 32, y + 54)], fill=RED, width=3)
 
 
-def motif_chip(draw, x, y, s):
-    """A microchip (Nvidia / AI chips)."""
-    for i in range(3):
-        px = x + s * (0.2 + i * 0.3)
-        draw.line([(px, y), (px, y + s * 0.16)], fill=INK, width=3)
-        draw.line([(px, y + s * 0.84), (px, y + s)], fill=INK, width=3)
-        py = y + s * (0.2 + i * 0.3)
-        draw.line([(x, py), (x + s * 0.16, py)], fill=INK, width=3)
-        draw.line([(x + s * 0.84, py), (x + s, py)], fill=INK, width=3)
-    draw.rectangle([x + s * 0.16, y + s * 0.16, x + s * 0.84, y + s * 0.84],
-                   outline=INK, width=3)
-    draw.rectangle([x + s * 0.36, y + s * 0.36, x + s * 0.64, y + s * 0.64],
-                   fill=RED)
+def motif_boat(draw, x, y):
+    # hull and mast, riding on two waves
+    draw.polygon([(x + 2, y + 22), (x + 54, y + 22), (x + 46, y + 38),
+                  (x + 10, y + 38)], fill=INK)
+    draw.line([(x + 28, y + 22), (x + 28, y + 2)], fill=INK, width=3)
+    draw.polygon([(x + 30, y + 4), (x + 30, y + 20), (x + 46, y + 20)],
+                 fill=RED)
+    for wy in (y + 46, y + 54):
+        draw.arc([x, wy - 6, x + 18, wy + 6], 0, 180, fill=MUTED, width=2)
+        draw.arc([x + 20, wy - 6, x + 38, wy + 6], 0, 180, fill=MUTED,
+                 width=2)
+        draw.arc([x + 40, wy - 6, x + 56, wy + 6], 0, 180, fill=MUTED,
+                 width=2)
 
 
-def motif_train(draw, x, y, s):
-    """A locomotive front (Kim's armoured train)."""
-    w = s * 1.5
-    draw.rectangle([x, y + s * 0.2, x + w, y + s * 0.75],
-                   outline=INK, width=3)
-    draw.rectangle([x + w * 0.62, y, x + w * 0.82, y + s * 0.2],
-                   fill=INK)
-    draw.rectangle([x + w * 0.12, y + s * 0.32, x + w * 0.42, y + s * 0.58],
-                   outline=INK, width=2)
-    draw.rectangle([x + w * 0.55, y + s * 0.32, x + w * 0.85, y + s * 0.58],
-                   fill=RED)
-    for wx in (x + w * 0.25, x + w * 0.7):
-        draw.ellipse([wx - s * 0.11, y + s * 0.72, wx + s * 0.11,
-                      y + s * 0.94], fill=INK)
-    draw.line([(x - 6, y + s * 0.98), (x + w + 6, y + s * 0.98)],
-              fill=MUTED, width=3)
+def motif_chip(draw, x, y):
+    draw.rectangle([x + 8, y + 8, x + 48, y + 48], fill=INK)
+    draw.rectangle([x + 20, y + 20, x + 36, y + 36], fill=RED)
+    for px in (x + 16, x + 28, x + 40):
+        draw.line([(px, y), (px, y + 8)], fill=INK, width=3)
+        draw.line([(px, y + 48), (px, y + 56)], fill=INK, width=3)
+    for py in (y + 16, y + 28, y + 40):
+        draw.line([(x, py), (x + 8, py)], fill=INK, width=3)
+        draw.line([(x + 48, py), (x + 56, py)], fill=INK, width=3)
 
 
-def fit_font(draw, text, start_size, max_width, path=SANS_BOLD):
-    """Largest bold size at or below start_size that fits max_width."""
-    size = start_size
-    while size > 12 and draw.textlength(text, font=font(path, size)) > max_width:
-        size -= 1
-    return font(path, size)
+MOTIFS = {"coin": motif_coin, "house": motif_house,
+          "boat": motif_boat, "chip": motif_chip}
 
 
-def panel(draw, x, y, w, h, kicker, headline, body, motif):
-    draw.rectangle([x, y, x + w, y + h], fill=PANEL_BG, outline=RULE, width=2)
-    px, py = x + 18, y + 14
-    draw.text((px, py), kicker, font=font(SANS_BOLD, 17), fill=RED)
-    py += 26
-    hf = fit_font(draw, headline, 25, w - 36)
-    draw.text((px, py), headline, font=hf, fill=INK)
-    py += hf.size + 11
-    lines = wrap(draw, body, font(SANS, 18), w - 36)
-    draw_lines(draw, px, py, lines, font(SANS, 18), INK, spacing=3)
-    motif(draw, x + w - 62, y + h - 58, 44)
+def draw_panel(draw, fonts, x, y, w, h, kicker, headline, body, motif):
+    draw.rectangle([x, y, x + w, y + h], outline=INK, width=2)
+    pad = 16
+    draw.text((x + pad, y + 12), kicker, font=fonts["panel_kicker"],
+              fill=RED)
+    head_lines = wrap_text(draw, headline, fonts["panel_head"], w - 2 * pad)
+    cy = paragraph(draw, x + pad, y + 34, head_lines, fonts["panel_head"],
+                   INK, 28)
+    body_lines = wrap_text(draw, body, fonts["panel_body"],
+                           w - 2 * pad - 72)
+    paragraph(draw, x + pad, cy + 8, body_lines, fonts["panel_body"],
+              INK, 20)
+    MOTIFS[motif](draw, x + w - 72, y + h - 72)
+
+
+PANELS = [
+    ("OBITUARY  ·  OMAHA", "Warren Buffett dies at 96",
+     "The 'Oracle of Omaha' built Berkshire Hathaway into an empire. "
+     "He stepped down as chief executive at the end of 2025.", "coin"),
+    ("WEST BANK", "Israel demolishes six settler outposts",
+     "Troops dismantled six outposts near Ramallah in an overnight "
+     "operation, arresting 13 settlers and seizing six vehicles.",
+     "house"),
+    ("OFF MAURITANIA", "Migrant boat capsizes; 224 dead",
+     "395 people were aboard the vessel from Senegal. 171 survived the "
+     "sinking near Nouadhibou — one of the year's deadliest crossings.",
+     "boat"),
+    ("WASHINGTON  ·  TODAY", "Huang faces Senate hearing on AI chips",
+     "Nvidia's chief executive testifies today before the Senate Banking "
+     "Committee on how advanced AI chips reach China.", "chip"),
+]
+
+
+def draw_grid(draw, fonts, top):
+    gap = 16
+    pw = (CONTENT - gap) // 2
+    ph = 196
+    for i, (kicker, headline, body, motif) in enumerate(PANELS):
+        col, row = i % 2, i // 2
+        x = MARGIN + col * (pw + gap)
+        y = top + row * (ph + gap)
+        draw_panel(draw, fonts, x, y, pw, ph, kicker, headline, body, motif)
+    return top + 2 * ph + gap
+
+
+# ------------------------------------------------------------------ footer
+def draw_ticker(draw, fonts, y):
+    band_h = 46
+    draw.rectangle([MARGIN, y, MARGIN + CONTENT, y + band_h], fill=RED)
+    ticker = ("MICHAEL CAINE DIES AT 93  ·  GERMANY PLANS €6.7BN SPACE "
+              "DEFENCE  ·  RUSSIAN STRIKES KILL 8 IN KYIV")
+    # Shrink the ticker font until the whole line fits inside the band.
+    fnt = fonts["ticker"]
+    while text_width(draw, ticker, fnt) > CONTENT - 24 and fnt.size > 11:
+        fnt = font(SANS_BOLD, fnt.size - 1)
+    centred(draw, y + (band_h - fnt.size) // 2 - 1, ticker, fnt, PAPER)
+    return y + band_h
+
+
+def draw_footer(draw, fonts, y):
+    centred(draw, y + 12,
+            "Sources: Reuters, CNN, AP, WSJ, BBC — stories dominating "
+            "reporting on Thursday 3 December 2026",
+            fonts["footer"], MUTED)
+
+
+# ---------------------------------------------------------------------- main
+def build_page():
+    img = Image.new("RGB", (W, H), PAPER)
+    draw = ImageDraw.Draw(img)
+    fonts = load_fonts()
+    draw_masthead(draw, fonts)
+    grid_top = draw_lead(draw, fonts) + 16
+    ticker_top = draw_grid(draw, fonts, grid_top) + 16
+    footer_top = draw_ticker(draw, fonts, ticker_top)
+    draw_footer(draw, fonts, footer_top)
+    return img
 
 
 def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
-    mx = 36  # margin
-    right = W - mx
-
-    # Outer frame.
-    d.rectangle([20, 20, W - 20, H - 20], outline=INK, width=3)
-
-    # ---- Masthead ----
-    y = 40
-    d.text((mx, y), "THE WORLD IN ONE DAY", font=font(SANS_BOLD, 30), fill=INK)
-    y += 44
-    d.line([(mx, y), (right, y)], fill=INK, width=3)
-    y += 10
-    d.text((mx, y), "3 DECEMBER 2026", font=font(SANS_BOLD, 72), fill=INK)
-    y += 88
-    d.text((mx, y), "THURSDAY \u2014 FIVE STORIES THAT DEFINED THE DAY",
-           font=font(SANS_BOLD, 20), fill=RED)
-    y += 32
-    d.line([(mx, y), (right, y)], fill=INK, width=3)
-
-    # ---- Lead: Kim in Beijing ----
-    ly = y + 14
-    lh = 268
-    d.rectangle([mx, ly, right, ly + lh], fill=PANEL_BG, outline=INK, width=2)
-    lx, ty = mx + 20, ly + 16
-    d.text((lx, ty), "CHINA \u00b7 NORTH KOREA \u2014 THE LEAD STORY",
-           font=font(SANS_BOLD, 18), fill=RED)
-    ty += 28
-    d.text((lx, ty), "KIM IN BEIJING",
-           font=fit_font(d, "KIM IN BEIJING", 56, 600), fill=INK)
-    ty += 66
-    sub = ("First state visit by a North Korean leader in 44 years")
-    lines = wrap(d, sub, font(SANS_BOLD, 24), 560)
-    ty = draw_lines(d, lx, ty, lines, font(SANS_BOLD, 24), INK, spacing=2)
-    ty += 6
-    body = ("Kim Jong Un meets Xi Jinping with full state honours \u2014 a "
-            "21-gun salute, talks at the Great Hall of the People and tea "
-            "at Zhongnanhai \u2014 as the isolated North draws closer to "
-            "its biggest backer.")
-    lines = wrap(d, body, font(SANS, 18), 560)
-    draw_lines(d, lx, ty, lines, font(SANS, 18), INK, spacing=3)
-
-    # Timeline graphic, right side of the lead box.
-    bx = right - 320
-    d.text((bx, ly + 18), "NORTH KOREAN STATE VISITS",
-           font=font(SANS_BOLD, 17), fill=MUTED)
-    tl_y = ly + 92
-    d.line([(bx, tl_y), (bx + 290, tl_y)], fill=INK, width=3)
-    d.ellipse([bx - 7, tl_y - 7, bx + 7, tl_y + 7], fill=INK)
-    d.ellipse([bx + 283, tl_y - 7, bx + 297, tl_y + 7], fill=RED)
-    d.text((bx, tl_y - 30), "KIM IL SUNG", font=font(SANS_BOLD, 14), fill=INK)
-    kjw = d.textlength("KIM JONG UN", font=font(SANS_BOLD, 14))
-    d.text((bx + 290 - kjw, tl_y - 30), "KIM JONG UN",
-           font=font(SANS_BOLD, 14), fill=INK)
-    d.text((bx, tl_y + 14), "1982", font=font(SANS_BOLD, 17), fill=INK)
-    d.text((bx + 290 - 48, tl_y + 14), "2026",
-           font=font(SANS_BOLD, 17), fill=INK)
-    d.text((bx, tl_y + 44), "44 YEARS APART",
-           font=font(SANS_BOLD, 18), fill=RED)
-    motif_train(d, bx, tl_y + 78, 52)
-    d.text((bx + 92, tl_y + 86), "By armoured train",
-           font=font(SANS_BOLD, 17), fill=INK)
-    d.text((bx + 92, tl_y + 110), "7th visit since 2011",
-           font=font(SANS, 17), fill=MUTED)
-
-    # ---- 2x2 grid ----
-    gy = ly + lh + 16
-    gw, gh, gap = 468, 186, 16
-    panel(d, mx, gy, gw, gh,
-          "UNITED STATES \u00b7 BUSINESS", "BUFFETT DIES AT 96",
-          "Warren Buffett, the \u2018Oracle of Omaha\u2019 who built "
-          "Berkshire Hathaway into a giant, dies at 96 after six "
-          "decades at its helm.",
-          motif_coin)
-    panel(d, mx + gw + gap, gy, gw, gh,
-          "WEST BANK \u00b7 ISRAEL", "SIX OUTPOSTS RAZED",
-          "Israel demolishes six settler outposts near Ramallah and "
-          "arrests 13 in a rare crackdown after attacks on churches.",
-          motif_house_crack)
-    panel(d, mx, gy + gh + gap, gw, gh,
-          "MAURITANIA \u00b7 MIGRATION", "224 DEAD OFF AFRICA",
-          "A boat carrying 395 migrants capsizes off Mauritania; "
-          "224 die and 171 survive in one of the deadliest Atlantic "
-          "crossings.",
-          motif_boat)
-    panel(d, mx + gw + gap, gy + gh + gap, gw, gh,
-          "UNITED STATES \u00b7 TECHNOLOGY", "HUANG FACES SENATE",
-          "Nvidia chief Jensen Huang faces a public Senate hearing "
-          "today over AI chips reaching China.",
-          motif_chip)
-
-    # ---- Ticker ----
-    ty = gy + 2 * gh + gap + 16
-    d.line([(mx, ty), (right, ty)], fill=INK, width=2)
-    ty += 12
-    ticker = ("ALSO: Michael Caine dies at 93  \u00b7  Germany plans "
-              "\u20ac6.7bn space defence  \u00b7  Russian strikes kill 8 "
-              "in Kyiv")
-    tsize = 18
-    while tsize > 13:
-        tfnt = font(SANS_BOLD, tsize)
-        if len(wrap(d, ticker, tfnt, right - mx)) <= 1:
-            break
-        tsize -= 1
-    ty = draw_lines(d, mx, ty, [ticker], tfnt, INK, spacing=3)
-    ty += 4
-    d.line([(mx, ty), (right, ty)], fill=INK, width=2)
-
-    # ---- Footer ----
-    fy = H - 58
-    d.text((mx, fy),
-           "The world news of Thursday 3 December 2026  \u00b7  Sources: "
-           "Reuters, CNN, AP, WSJ",
-           font=font(SANS, 15), fill=MUTED)
-    d.text((mx, fy + 20),
-           "Drawn entirely in code \u2014 no photographs, no network.",
-           font=font(SANS, 15), fill=MUTED)
-
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
-    dest = os.path.join(out_dir, "entry.png")
-    img.save(dest, format="PNG")
-    os.chmod(dest, 0o644)
+    path = os.path.join(out_dir, "entry.png")
+    build_page().save(path, format="PNG")
+    os.chmod(path, 0o644)
 
 
 if __name__ == "__main__":
