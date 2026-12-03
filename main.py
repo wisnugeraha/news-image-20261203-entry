@@ -22,9 +22,23 @@ MUTED = (90, 85, 72)
 RULE = (180, 172, 152)
 FAINT = (214, 208, 192)
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
-SANS = os.path.join(FONT_DIR, "DejaVuSans.ttf")
-SANS_BOLD = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
+# Fonts ship in the repository (fonts/), so the program does not depend on
+# the system having DejaVu installed; the system directory is a fallback.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_FONTS = os.path.join(_HERE, "fonts")
+_SYSTEM_FONTS = "/usr/share/fonts/truetype/dejavu"
+
+
+def _font_file(name):
+    for directory in (_REPO_FONTS, _SYSTEM_FONTS):
+        candidate = os.path.join(directory, name)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+SANS = _font_file("DejaVuSans.ttf")
+SANS_BOLD = _font_file("DejaVuSans-Bold.ttf")
 
 W, H = 1024, 1024
 MARGIN = 36
@@ -33,7 +47,12 @@ CONTENT = W - 2 * MARGIN  # 952
 
 # ------------------------------------------------------------------- fonts
 def font(path, size):
-    return ImageFont.truetype(path, size)
+    if path is not None:
+        return ImageFont.truetype(path, size)
+    try:
+        return ImageFont.load_default(size)
+    except TypeError:  # old Pillow: load_default takes no size
+        return ImageFont.load_default()
 
 
 def load_fonts():
